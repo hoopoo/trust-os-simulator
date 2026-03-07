@@ -1,15 +1,24 @@
 """
-Trust OS Simulator v0.1
+Trust OS Simulator v0.2
 
 A governance kernel for intervention, restraint, and accountable waiting.
 Trust OS governs when systems should act, and when they should wait.
+
+v0.2 adds:
+- HOLD duration tracking
+- Time-series simulation with charts
+- Auto simulation mode with drift scenarios
+- Policy profiles (Conservative / Balanced / Aggressive)
+- Silence ledger for non-action auditability
 """
 
 import csv
 import io
 import random
+import time
 from datetime import datetime, timezone
 
+import pandas as pd
 import streamlit as st
 
 from core.decision_engine import (
@@ -19,15 +28,30 @@ from core.decision_engine import (
     SignalInputs,
     evaluate,
 )
+from core.hold_tracker import HoldTracker, HoldState
+from core.policy_profiles import POLICY_PROFILES, PolicyProfile
 from core.presets import PRESETS
+from core.scenario_generator import SCENARIOS, generate_next_state
+from ledger.silence_ledger import SilenceLedger
+from simulation.time_series import TimeSeriesBuffer
+from simulation.trend_detection import compute_trends
+from ui.charts import render_time_series_charts
+from ui.controls import render_policy_profile_display
+from ui.decision_panel import (
+    render_decision_badge,
+    render_deliberation_state,
+    render_hold_status,
+    render_ledger_type,
+    render_rationale,
+)
 
 
 # ---------------------------------------------------------------------------
 # Page config & custom styling
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="Trust OS Simulator v0.1",
-    page_icon="◈",
+    page_title="Trust OS Simulator v0.2",
+    page_icon="\u25c8",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -166,6 +190,25 @@ def load_css() -> None:
         .stSelectbox label {
             color: #ccc !important;
         }
+        /* Toggle */
+        .stToggle label {
+            color: #ccc !important;
+        }
+        /* Trend indicators */
+        .trend-rising { color: #c65a5a; }
+        .trend-falling { color: #3ba99c; }
+        .trend-stable { color: #888; }
+        /* Tab styling */
+        .stTabs [data-baseweb="tab-list"] {
+            gap: 2px;
+        }
+        .stTabs [data-baseweb="tab"] {
+            color: #999;
+            font-family: 'Courier New', monospace;
+        }
+        .stTabs [aria-selected="true"] {
+            color: #c9a227;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -186,6 +229,35 @@ if "last_result" not in st.session_state:
 if "active_preset" not in st.session_state:
     st.session_state.active_preset = "Custom"
 
+# HOLD tracker
+if "hold_tracker" not in st.session_state:
+    st.session_state.hold_tracker = HoldTracker()
+
+if "hold_state" not in st.session_state:
+    st.session_state.hold_state = HoldState()
+
+# Time-series buffer
+if "ts_buffer" not in st.session_state:
+    st.session_state.ts_buffer = TimeSeriesBuffer()
+
+# Silence ledger
+if "silence_ledger" not in st.session_state:
+    st.session_state.silence_ledger = SilenceLedger()
+
+# Auto simulation
+if "auto_sim_enabled" not in st.session_state:
+    st.session_state.auto_sim_enabled = False
+
+if "auto_sim_speed" not in st.session_state:
+    st.session_state.auto_sim_speed = "1s"
+
+if "auto_sim_scenario" not in st.session_state:
+    st.session_state.auto_sim_scenario = "Normal Drift"
+
+# Policy profile
+if "policy_profile" not in st.session_state:
+    st.session_state.policy_profile = "Balanced"
+
 # Initialize slider values in session state (only on first run)
 for _key, _default in [
     ("slider_signal", 50),
@@ -200,7 +272,7 @@ for _key, _default in [
 
 
 def _apply_preset(name: str) -> None:
-    """Write preset values into session-state slider keys and rerun."""
+    """Write preset values into session-state slider keys."""
     if name in PRESETS:
         p = PRESETS[name]
         st.session_state.slider_signal = int(p.signal_strength)
@@ -210,25 +282,35 @@ def _apply_preset(name: str) -> None:
         st.session_state.slider_policy = int(p.policy_threshold)
         st.session_state.slider_escalation = int(p.escalation_threshold)
 
+
+def _apply_policy_profile() -> None:
+    """Apply selected policy profile thresholds to sliders."""
+    profile_name = st.session_state.policy_profile
+    if profile_name in POLICY_PROFILES:
+        profile = POLICY_PROFILES[profile_name]
+        st.session_state.slider_policy = profile.policy_threshold
+        st.session_state.slider_escalation = profile.escalation_threshold
+
+
 # ---------------------------------------------------------------------------
 # Header
 # ---------------------------------------------------------------------------
-st.markdown("# ◈ Trust OS Simulator v0.1")
+st.markdown("# \u25c8 Trust OS Simulator v0.2")
 st.markdown(
     '<p class="subtitle">A governance kernel for intervention, restraint, and accountable waiting</p>',
     unsafe_allow_html=True,
 )
 
 # ---------------------------------------------------------------------------
-# Layout: 3 columns + bottom ledger
+# Layout: 3 columns + bottom sections
 # ---------------------------------------------------------------------------
 col_input, col_delib, col_decision = st.columns([1, 1, 1], gap="large")
 
 # ======================== LEFT PANEL: Signal Inputs ========================
 with col_input:
-    st.markdown("### ⟐ Signal Inputs")
+    st.markdown("### \u27d0 Signal Inputs")
 
-    # Preset selector – on_change callback updates slider session-state keys
+    # Preset selector
     def _on_preset_change() -> None:
         name = st.session_state.preset_selector
         if name != "Custom":
@@ -237,12 +319,23 @@ with col_input:
 
     preset_col1, preset_col2 = st.columns([2, 1])
     with preset_col1:
-        preset_choice = st.selectbox(
+        st.selectbox(
             "Preset",
             ["Custom", "Normal", "Uncertain", "Crisis"],
             key="preset_selector",
             on_change=_on_preset_change,
         )
+
+    # Policy profile selector
+    def _on_policy_change() -> None:
+        _apply_policy_profile()
+
+    st.selectbox(
+        "Policy Profile",
+        list(POLICY_PROFILES.keys()),
+        key="policy_profile",
+        on_change=_on_policy_change,
+    )
 
     signal_strength = st.slider(
         "Signal Strength", 0, 100, key="slider_signal"
@@ -264,11 +357,35 @@ with col_input:
     # Action buttons
     btn_col1, btn_col2, btn_col3 = st.columns(3)
     with btn_col1:
-        evaluate_pressed = st.button("◈ Evaluate", use_container_width=True)
+        evaluate_pressed = st.button("\u25c8 Evaluate", use_container_width=True)
     with btn_col2:
-        random_pressed = st.button("⟳ Random", use_container_width=True)
+        random_pressed = st.button("\u27f3 Random", use_container_width=True)
     with btn_col3:
-        reset_pressed = st.button("✕ Reset", use_container_width=True)
+        reset_pressed = st.button("\u2715 Reset", use_container_width=True)
+
+    st.markdown("---")
+
+    # Auto simulation controls
+    st.markdown(
+        '<div class="metric-label" style="margin-bottom:0.3rem;">Auto Simulation</div>',
+        unsafe_allow_html=True,
+    )
+    sim_col1, sim_col2 = st.columns([1, 1])
+    with sim_col1:
+        st.toggle("Enable", key="auto_sim_enabled")
+    with sim_col2:
+        st.selectbox(
+            "Speed",
+            ["1s", "3s", "5s"],
+            key="auto_sim_speed",
+            disabled=not st.session_state.auto_sim_enabled,
+        )
+    st.selectbox(
+        "Scenario",
+        list(SCENARIOS.keys()),
+        key="auto_sim_scenario",
+        disabled=not st.session_state.auto_sim_enabled,
+    )
 
 # Handle random signal generation
 if random_pressed:
@@ -290,6 +407,12 @@ if reset_pressed:
     st.session_state.slider_volatility = 50
     st.session_state.slider_policy = 60
     st.session_state.slider_escalation = 85
+    st.session_state.hold_tracker = HoldTracker()
+    st.session_state.hold_state = HoldState()
+    st.session_state.ts_buffer = TimeSeriesBuffer()
+    st.session_state.silence_ledger = SilenceLedger()
+    st.session_state.auto_sim_enabled = False
+    st.session_state.policy_profile = "Balanced"
     st.rerun()
 
 
@@ -298,6 +421,10 @@ if reset_pressed:
 # ---------------------------------------------------------------------------
 def run_evaluation() -> DecisionResult:
     """Run the governance kernel evaluation."""
+    profile = POLICY_PROFILES.get(
+        st.session_state.policy_profile,
+        POLICY_PROFILES["Balanced"],
+    )
     inputs = SignalInputs(
         signal_strength=signal_strength,
         risk_score=risk_score,
@@ -306,95 +433,88 @@ def run_evaluation() -> DecisionResult:
         policy_threshold=policy_threshold,
         escalation_threshold=escalation_threshold,
     )
-    return evaluate(inputs)
+    return evaluate(inputs, confidence_required=profile.confidence_required)
+
+
+def record_evaluation(
+    result: DecisionResult,
+    sig: int,
+    rsk: int,
+    conf: float,
+    vol: int,
+) -> None:
+    """Record an evaluation to all ledgers and trackers."""
+    profile_name = st.session_state.policy_profile
+
+    # Update hold tracker
+    is_hold = result.decision == Decision.HOLD
+    st.session_state.hold_state = st.session_state.hold_tracker.update(is_hold)
+
+    # Update time-series buffer
+    st.session_state.ts_buffer.append(
+        risk=rsk,
+        confidence=conf,
+        volatility=vol,
+        decision=result.decision.value,
+        consensus_score=result.deliberation.consensus_score,
+    )
+
+    # Append to audit ledger
+    ledger_entry = {
+        "Time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "Signal": sig,
+        "Risk": rsk,
+        "Confidence": f"{conf:.2f}",
+        "Volatility": vol,
+        "Obs. State": result.deliberation.observation_state.value,
+        "Consensus": f"{result.deliberation.consensus_score:.1f}",
+        "Decision": result.decision.value,
+        "Rationale": result.rationale,
+        "Ledger Type": result.ledger_type.value,
+        "Policy": profile_name,
+    }
+    st.session_state.ledger.append(ledger_entry)
+
+    # Silence ledger for HOLD decisions
+    if is_hold:
+        ts_data = st.session_state.ts_buffer.to_chart_data()
+        trends = compute_trends(
+            risk_history=list(ts_data["Risk"]),
+            confidence_history=[c / 100.0 for c in ts_data["Confidence"]],
+            volatility_history=list(ts_data["Volatility"]),
+        )
+        st.session_state.silence_ledger.append(
+            cycle=st.session_state.ts_buffer.cycle_count,
+            risk=rsk,
+            confidence=conf,
+            volatility=vol,
+            reason=result.rationale,
+            risk_trend=trends["risk_trend"],
+            confidence_trend=trends["confidence_trend"],
+            volatility_trend=trends["volatility_trend"],
+        )
+
+    st.session_state.last_result = result
 
 
 # Always compute current state for display
 current_result = run_evaluation()
 
-# If evaluate pressed, also append to ledger
+# If evaluate pressed, record it
 if evaluate_pressed:
-    st.session_state.last_result = current_result
-    ledger_entry = {
-        "Time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
-        "Signal": signal_strength,
-        "Risk": risk_score,
-        "Confidence": f"{confidence_score:.2f}",
-        "Volatility": volatility,
-        "Obs. State": current_result.deliberation.observation_state.value,
-        "Consensus": f"{current_result.deliberation.consensus_score:.1f}",
-        "Decision": current_result.decision.value,
-        "Rationale": current_result.rationale,
-        "Ledger Type": current_result.ledger_type.value,
-    }
-    st.session_state.ledger.append(ledger_entry)
-
-# Use last evaluated result for display, fallback to current
-display_result = st.session_state.last_result or current_result
-
+    record_evaluation(
+        current_result,
+        sig=signal_strength,
+        rsk=risk_score,
+        conf=confidence_score,
+        vol=volatility,
+    )
 
 # ==================== MIDDLE PANEL: Deliberation State =====================
 with col_delib:
-    st.markdown("### ⟐ Deliberation State")
+    st.markdown("### \u27d0 Deliberation State")
+    render_deliberation_state(current_result)
 
-    delib = current_result.deliberation
-
-    # Observation State
-    state_class = {
-        ObservationState.STABLE: "state-stable",
-        ObservationState.WATCH: "state-watch",
-        ObservationState.UNCERTAIN: "state-uncertain",
-        ObservationState.CRITICAL: "state-critical",
-    }[delib.observation_state]
-
-    st.markdown(
-        f"""
-        <div class="metric-block">
-            <div class="metric-label">Observation State</div>
-            <div class="metric-value {state_class}">{delib.observation_state.value}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    # Consensus Score
-    st.markdown(
-        f"""
-        <div class="metric-block">
-            <div class="metric-label">Consensus Score</div>
-            <div class="metric-value">{delib.consensus_score:.1f}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    # Policy Check
-    policy_status = "VALIDATED" if delib.policy_validated else "NOT MET"
-    policy_color = "#3ba99c" if delib.policy_validated else "#888"
-    st.markdown(
-        f"""
-        <div class="metric-block">
-            <div class="metric-label">Policy Check</div>
-            <div class="metric-value" style="color: {policy_color};">{policy_status}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    # Monitoring Recommendation
-    st.markdown(
-        f"""
-        <div class="metric-block">
-            <div class="metric-label">Monitoring Recommendation</div>
-            <div style="color: #bbb; font-size: 0.85rem; margin-top: 0.3rem; line-height: 1.4;">
-                {delib.monitoring_recommendation}
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    # Visual separator
     st.markdown("---")
 
     # Input summary
@@ -403,126 +523,199 @@ with col_delib:
         <div class="metric-block">
             <div class="metric-label">Current Input Summary</div>
             <div style="color: #999; font-size: 0.8rem; font-family: 'Courier New', monospace; margin-top: 0.3rem; line-height: 1.6;">
-                SIG: {signal_strength} &nbsp;│&nbsp; RSK: {risk_score} &nbsp;│&nbsp; CNF: {confidence_score:.2f}<br>
-                VOL: {volatility} &nbsp;│&nbsp; POL: {policy_threshold} &nbsp;│&nbsp; ESC: {escalation_threshold}
+                SIG: {signal_strength} &nbsp;\u2502&nbsp; RSK: {risk_score} &nbsp;\u2502&nbsp; CNF: {confidence_score:.2f}<br>
+                VOL: {volatility} &nbsp;\u2502&nbsp; POL: {policy_threshold} &nbsp;\u2502&nbsp; ESC: {escalation_threshold}
             </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
+    # Policy profile display
+    active_profile = POLICY_PROFILES.get(
+        st.session_state.policy_profile, POLICY_PROFILES["Balanced"]
+    )
+    render_policy_profile_display(active_profile)
 
 # ===================== RIGHT PANEL: Decision Output ========================
 with col_decision:
-    st.markdown("### ⟐ Decision Output")
+    st.markdown("### \u27d0 Decision Output")
+    render_decision_badge(current_result)
+    render_rationale(current_result)
+    render_ledger_type(current_result)
 
-    # Decision badge
-    badge_class = {
-        Decision.HOLD: "badge-hold",
-        Decision.ACT: "badge-act",
-        Decision.ESCALATE: "badge-escalate",
-    }[current_result.decision]
-
-    action_type_map = {
-        Decision.HOLD: "non-action",
-        Decision.ACT: "intervention",
-        Decision.ESCALATE: "escalation",
-    }
-
-    st.markdown(
-        f"""
-        <div class="decision-badge {badge_class}">
-            <h1>{current_result.decision.value}</h1>
-        </div>
-        <div class="action-type">{action_type_map[current_result.decision]}</div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    # Rationale
-    st.markdown(
-        f"""
-        <div class="rationale-box">
-            {current_result.rationale}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    # Ledger type indicator
-    ledger_class = {
-        Decision.HOLD: "ledger-nonaction",
-        Decision.ACT: "ledger-action",
-        Decision.ESCALATE: "ledger-escalation",
-    }[current_result.decision]
-
-    st.markdown(
-        f"""
-        <div style="margin-top: 1rem; text-align: center;">
-            <span class="{ledger_class}" style="font-size: 0.85rem; letter-spacing: 2px;">
-                ◈ {current_result.ledger_type.value}
-            </span>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    # HOLD status card
+    render_hold_status(st.session_state.hold_state)
 
 
-# ====================== BOTTOM: Audit Ledger ==============================
+# ---------------------------------------------------------------------------
+# Time-Series Charts
+# ---------------------------------------------------------------------------
 st.markdown("---")
-st.markdown("### ◈ Audit Ledger")
+st.markdown("### \u25c8 Signal History")
+chart_data = st.session_state.ts_buffer.to_chart_data()
+render_time_series_charts(chart_data)
 
-if st.session_state.ledger:
-    # Display as table
-    import pandas as pd
 
-    df = pd.DataFrame(st.session_state.ledger)
-    # Reverse to show newest first
-    df_display = df.iloc[::-1].reset_index(drop=True)
+# ---------------------------------------------------------------------------
+# Bottom: Ledger Tabs (Audit Ledger + Silence Ledger)
+# ---------------------------------------------------------------------------
+st.markdown("---")
+st.markdown("### \u25c8 Governance Ledgers")
 
-    st.dataframe(
-        df_display,
-        use_container_width=True,
-        hide_index=True,
-        column_config={
-            "Time": st.column_config.TextColumn("Time", width="medium"),
-            "Signal": st.column_config.NumberColumn("Signal", width="small"),
-            "Risk": st.column_config.NumberColumn("Risk", width="small"),
-            "Confidence": st.column_config.TextColumn("Confidence", width="small"),
-            "Volatility": st.column_config.NumberColumn("Volatility", width="small"),
-            "Obs. State": st.column_config.TextColumn("Obs. State", width="small"),
-            "Consensus": st.column_config.TextColumn("Consensus", width="small"),
-            "Decision": st.column_config.TextColumn("Decision", width="small"),
-            "Rationale": st.column_config.TextColumn("Rationale", width="large"),
-            "Ledger Type": st.column_config.TextColumn("Ledger Type", width="small"),
-        },
+tab_audit, tab_silence = st.tabs(["Audit Ledger", "Silence Ledger"])
+
+with tab_audit:
+    if st.session_state.ledger:
+        df = pd.DataFrame(st.session_state.ledger)
+        df_display = df.iloc[::-1].reset_index(drop=True)
+
+        st.dataframe(
+            df_display,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Time": st.column_config.TextColumn("Time", width="medium"),
+                "Signal": st.column_config.NumberColumn("Signal", width="small"),
+                "Risk": st.column_config.NumberColumn("Risk", width="small"),
+                "Confidence": st.column_config.TextColumn("Confidence", width="small"),
+                "Volatility": st.column_config.NumberColumn("Volatility", width="small"),
+                "Obs. State": st.column_config.TextColumn("Obs. State", width="small"),
+                "Consensus": st.column_config.TextColumn("Consensus", width="small"),
+                "Decision": st.column_config.TextColumn("Decision", width="small"),
+                "Rationale": st.column_config.TextColumn("Rationale", width="large"),
+                "Ledger Type": st.column_config.TextColumn("Ledger Type", width="small"),
+                "Policy": st.column_config.TextColumn("Policy", width="small"),
+            },
+        )
+
+        # CSV export
+        csv_buffer = io.StringIO()
+        writer = csv.DictWriter(csv_buffer, fieldnames=st.session_state.ledger[0].keys())
+        writer.writeheader()
+        writer.writerows(st.session_state.ledger)
+        csv_data = csv_buffer.getvalue()
+
+        st.download_button(
+            label="\u2916 Export Audit Ledger to CSV",
+            data=csv_data,
+            file_name=f"trust_os_audit_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv",
+            mime="text/csv",
+        )
+
+        st.markdown(
+            f'<div style="color: #555; font-size: 0.8rem; margin-top: 0.3rem;">'
+            f"{len(st.session_state.ledger)} evaluation(s) recorded</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            '<div style="color: #555; font-style: italic; padding: 1rem;">'
+            "No evaluations recorded. Press Evaluate to log a governance decision.</div>",
+            unsafe_allow_html=True,
+        )
+
+with tab_silence:
+    silence_entries = st.session_state.silence_ledger.entries
+    if silence_entries:
+        df_silence = pd.DataFrame(silence_entries)
+        df_silence_display = df_silence.iloc[::-1].reset_index(drop=True)
+
+        st.dataframe(
+            df_silence_display,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Cycle": st.column_config.NumberColumn("Cycle", width="small"),
+                "Timestamp": st.column_config.TextColumn("Time", width="small"),
+                "Risk": st.column_config.NumberColumn("Risk", width="small"),
+                "Confidence": st.column_config.TextColumn("Conf.", width="small"),
+                "Volatility": st.column_config.NumberColumn("Vol.", width="small"),
+                "Reason": st.column_config.TextColumn("Reason for HOLD", width="large"),
+                "Next Review": st.column_config.TextColumn("Next Review", width="small"),
+                "Risk Trend": st.column_config.TextColumn("Risk Trend", width="small"),
+                "Conf. Trend": st.column_config.TextColumn("Conf. Trend", width="small"),
+                "Vol. Trend": st.column_config.TextColumn("Vol. Trend", width="small"),
+            },
+        )
+
+        # CSV export for silence ledger
+        csv_buf = io.StringIO()
+        writer = csv.DictWriter(csv_buf, fieldnames=silence_entries[0].keys())
+        writer.writeheader()
+        writer.writerows(silence_entries)
+
+        st.download_button(
+            label="\u2916 Export Silence Ledger to CSV",
+            data=csv_buf.getvalue(),
+            file_name=f"trust_os_silence_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv",
+            mime="text/csv",
+        )
+
+        st.markdown(
+            f'<div style="color: #555; font-size: 0.8rem; margin-top: 0.3rem;">'
+            f"{len(silence_entries)} HOLD decision(s) recorded in silence ledger</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            '<div style="color: #555; font-style: italic; padding: 1rem;">'
+            "No HOLD decisions recorded yet. The silence ledger tracks non-action decisions.</div>",
+            unsafe_allow_html=True,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Auto simulation loop
+# ---------------------------------------------------------------------------
+if st.session_state.auto_sim_enabled:
+    speed_map = {"1s": 1, "3s": 3, "5s": 5}
+    interval = speed_map.get(st.session_state.auto_sim_speed, 1)
+    scenario = SCENARIOS.get(
+        st.session_state.auto_sim_scenario, SCENARIOS["Normal Drift"]
     )
 
-    # CSV export
-    csv_buffer = io.StringIO()
-    writer = csv.DictWriter(csv_buffer, fieldnames=st.session_state.ledger[0].keys())
-    writer.writeheader()
-    writer.writerows(st.session_state.ledger)
-    csv_data = csv_buffer.getvalue()
-
-    st.download_button(
-        label="⤓ Export Ledger to CSV",
-        data=csv_data,
-        file_name=f"trust_os_ledger_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv",
-        mime="text/csv",
+    # Generate next state
+    new_risk, new_vol, new_conf, new_sig = generate_next_state(
+        current_risk=st.session_state.slider_risk,
+        current_volatility=st.session_state.slider_volatility,
+        current_confidence=st.session_state.slider_confidence,
+        current_signal=st.session_state.slider_signal,
+        scenario=scenario,
     )
 
-    st.markdown(
-        f'<div style="color: #555; font-size: 0.8rem; margin-top: 0.3rem;">'
-        f"{len(st.session_state.ledger)} evaluation(s) recorded</div>",
-        unsafe_allow_html=True,
+    # Apply to session state
+    st.session_state.slider_risk = new_risk
+    st.session_state.slider_volatility = new_vol
+    st.session_state.slider_confidence = new_conf
+    st.session_state.slider_signal = new_sig
+
+    # Evaluate with new values
+    profile = POLICY_PROFILES.get(
+        st.session_state.policy_profile, POLICY_PROFILES["Balanced"]
     )
-else:
-    st.markdown(
-        '<div style="color: #555; font-style: italic; padding: 1rem;">'
-        "No evaluations recorded. Press Evaluate to log a governance decision.</div>",
-        unsafe_allow_html=True,
+    auto_inputs = SignalInputs(
+        signal_strength=new_sig,
+        risk_score=new_risk,
+        confidence_score=new_conf,
+        volatility=new_vol,
+        policy_threshold=st.session_state.slider_policy,
+        escalation_threshold=st.session_state.slider_escalation,
     )
+    auto_result = evaluate(auto_inputs, confidence_required=profile.confidence_required)
+
+    # Record
+    record_evaluation(
+        auto_result,
+        sig=new_sig,
+        rsk=new_risk,
+        conf=new_conf,
+        vol=new_vol,
+    )
+
+    time.sleep(interval)
+    st.rerun()
+
 
 # ---------------------------------------------------------------------------
 # Footer
@@ -532,7 +725,7 @@ st.markdown(
     """
     <div style="text-align: center; color: #444; font-size: 0.8rem; padding: 1rem 0;">
         <strong style="color: #c9a227;">Trust OS</strong> governs when systems should act, and when they should wait.<br>
-        <span style="color: #555;">v0.1 — Reference Implementation</span>
+        <span style="color: #555;">v0.2 \u2014 Governance Kernel with Time-Series Simulation</span>
     </div>
     """,
     unsafe_allow_html=True,

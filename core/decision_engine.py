@@ -104,7 +104,7 @@ def get_monitoring_recommendation(obs_state: ObservationState) -> str:
     return recommendations[obs_state]
 
 
-def evaluate(inputs: SignalInputs) -> DecisionResult:
+def evaluate(inputs: SignalInputs, confidence_required: float = 0.75) -> DecisionResult:
     """
     Core governance evaluation.
 
@@ -112,6 +112,11 @@ def evaluate(inputs: SignalInputs) -> DecisionResult:
     1. ESCALATE - if risk exceeds escalation threshold, or extreme conditions
     2. ACT - if risk exceeds policy threshold with sufficient confidence and stability
     3. HOLD - the governed default state
+
+    Args:
+        inputs: Signal inputs for evaluation.
+        confidence_required: Minimum confidence to justify ACT (default 0.75).
+            Overridden by policy profiles (Conservative=0.85, Aggressive=0.60).
 
     Observation precedes action. Deliberation precedes intervention.
     HOLD is a governed state, not a fallback.
@@ -153,7 +158,7 @@ def evaluate(inputs: SignalInputs) -> DecisionResult:
     # ACT conditions
     if (
         inputs.risk_score >= inputs.policy_threshold
-        and inputs.confidence_score >= 0.75
+        and inputs.confidence_score >= confidence_required
         and inputs.volatility < 70
     ):
         decision = Decision.ACT
