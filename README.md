@@ -18,11 +18,12 @@ This simulator is a reference implementation of the Trust OS decision kernel. It
 
 ### v0.2 Capabilities
 
-1. **HOLD Duration Tracking** — Track consecutive HOLD cycles, elapsed duration, and re-evaluation window state
-2. **Time-Series Simulation** — Rolling 50-cycle history buffers with line charts for risk, confidence, volatility, and decision state
-3. **Auto Simulation Mode** — Continuous evaluation with selectable scenarios (Normal Drift, Uncertain Drift, Crisis Emergence) at configurable speeds
+1. **HOLD Duration Tracking** — Track consecutive HOLD cycles, cycle-based duration, re-evaluation cadence (adaptive review intervals), and next review cycle
+2. **Time-Series Simulation** — Rolling 50-cycle history buffers with line charts for risk, confidence, volatility, decision state, and consensus score vs policy/escalation thresholds
+3. **Auto Simulation Mode** — Continuous evaluation with selectable scenarios (Normal Drift, Uncertain Drift, Crisis Emergence) at configurable speeds, plus a Manual Step button for single-cycle advance
 4. **Policy Profiles** — Selectable governance postures (Conservative, Balanced, Aggressive) that modify thresholds and decision behavior
-5. **Silence Ledger** — Dedicated audit trail for HOLD decisions with trend detection and next review cycle tracking
+5. **Silence Ledger** — Dedicated audit trail for HOLD decisions with trend detection (rising/falling/stable/spike), next review cycle, and monitoring recommendations
+6. **Transition Tracking** — Track decision transitions between cycles (HOLD → ACT, ACT → HOLD, HOLD → ESCALATE, etc.) with display in the decision panel and audit ledger
 
 ### Core Features (from v0.1)
 
@@ -106,7 +107,8 @@ trust-os-simulator/
 │   ├── __init__.py
 │   ├── decision_panel.py          # Decision badge and status UI
 │   ├── charts.py                  # Time-series chart rendering
-│   └── controls.py                # Reusable UI controls
+│   ├── controls.py                # Reusable UI controls
+│   └── status_cards.py            # HOLD status, policy profile, transition cards
 ├── assets/
 │   └── styles.css                 # Custom styling
 └── README.md
@@ -140,9 +142,32 @@ trust-os-simulator/
 
 The kernel evaluates in order:
 
-1. **ESCALATE** — if risk exceeds the escalation threshold, is critically elevated (>90), or high risk combines with extreme volatility
+1. **ESCALATE** — if risk exceeds the escalation threshold, or high risk (>75) combines with extreme volatility (>80)
 2. **ACT** — if risk exceeds the policy threshold, confidence meets the profile requirement, and volatility is manageable (<70)
 3. **HOLD** — the governed default when conditions do not justify intervention
+
+## Re-evaluation Cadence
+
+When the system remains in HOLD, the review interval adapts based on how long the HOLD streak has lasted:
+
+| HOLD Streak | Next Review |
+|---|---|
+| 1st HOLD | Next cycle (+1) |
+| 2nd–3rd HOLD | After 2 cycles (+2) |
+| 4th+ HOLD | After 3 cycles (+3) |
+
+This models increasing confidence in the HOLD decision over time — if conditions haven't changed enough to trigger intervention after several cycles, the system gradually extends review intervals.
+
+## Trend Detection
+
+The Silence Ledger tracks signal trends using a 5-cycle rolling window:
+
+| Trend | Meaning |
+|---|---|
+| rising | Values increasing over recent cycles |
+| falling | Values decreasing over recent cycles |
+| stable | No significant change |
+| spike | Sudden large deviation from recent average |
 
 ## Future Extensions
 

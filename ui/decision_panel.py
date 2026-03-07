@@ -1,7 +1,8 @@
 """
 Trust OS Decision Panel UI
 
-Renders the decision badge, rationale, and HOLD status card.
+Renders the decision badge, rationale, ledger type indicator,
+and deliberation state panel.
 """
 
 from __future__ import annotations
@@ -9,7 +10,6 @@ from __future__ import annotations
 import streamlit as st
 
 from core.decision_engine import Decision, DecisionResult, ObservationState
-from core.hold_tracker import HoldState
 
 
 def render_decision_badge(result: DecisionResult) -> None:
@@ -61,48 +61,8 @@ def render_ledger_type(result: DecisionResult) -> None:
         f"""
         <div style="margin-top: 1rem; text-align: center;">
             <span class="{ledger_class}" style="font-size: 0.85rem; letter-spacing: 2px;">
-                ◈ {result.ledger_type.value}
+                \u25c8 {result.ledger_type.value}
             </span>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def render_hold_status(hold_state: HoldState) -> None:
-    """Render the HOLD status card showing cycles, duration, and re-evaluation window."""
-    if hold_state.hold_count > 0:
-        border_color = "#c9a227"
-        bg_color = "#1a1700"
-        status_text = "active"
-        status_color = "#c9a227"
-    else:
-        border_color = "#2a2a2a"
-        bg_color = "#141414"
-        status_text = "inactive"
-        status_color = "#555"
-
-    st.markdown(
-        f"""
-        <div style="background-color: {bg_color}; border: 1px solid {border_color};
-                    border-radius: 8px; padding: 0.8rem 1rem; margin-top: 1rem;">
-            <div style="color: #777; font-size: 0.75rem; text-transform: uppercase;
-                        letter-spacing: 1px; margin-bottom: 0.5rem;">Hold Status</div>
-            <div style="display: flex; justify-content: space-between; margin-bottom: 0.3rem;">
-                <span style="color: #999; font-size: 0.85rem;">HOLD cycles:</span>
-                <span style="color: #e5e5e5; font-family: 'Courier New', monospace;
-                             font-weight: bold;">{hold_state.hold_count}</span>
-            </div>
-            <div style="display: flex; justify-content: space-between; margin-bottom: 0.3rem;">
-                <span style="color: #999; font-size: 0.85rem;">Duration:</span>
-                <span style="color: #e5e5e5; font-family: 'Courier New', monospace;
-                             font-weight: bold;">{hold_state.duration_display}</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-                <span style="color: #999; font-size: 0.85rem;">Re-evaluation window:</span>
-                <span style="color: {status_color}; font-family: 'Courier New', monospace;
-                             font-weight: bold;">{status_text}</span>
-            </div>
         </div>
         """,
         unsafe_allow_html=True,

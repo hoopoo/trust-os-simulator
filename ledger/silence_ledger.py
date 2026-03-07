@@ -2,7 +2,8 @@
 Trust OS Silence Ledger
 
 A dedicated ledger that records HOLD decisions and their rationale.
-Makes non-action auditable with trend detection and next review cycles.
+Makes non-action auditable with trend detection, next review cycles,
+and monitoring recommendations.
 """
 
 from __future__ import annotations
@@ -21,7 +22,8 @@ class SilenceLedger:
     - Risk, Confidence, Volatility
     - Reason for HOLD
     - Next review cycle
-    - Trend information
+    - Trend information (rising/falling/stable/spike)
+    - Monitoring recommendation
     """
 
     def __init__(self) -> None:
@@ -37,6 +39,8 @@ class SilenceLedger:
         risk_trend: str,
         confidence_trend: str,
         volatility_trend: str,
+        next_review_cycle: int,
+        monitoring_recommendation: str = "",
     ) -> Dict[str, Any]:
         """Record a HOLD decision in the silence ledger."""
         entry = {
@@ -45,11 +49,12 @@ class SilenceLedger:
             "Risk": risk,
             "Confidence": f"{confidence:.2f}",
             "Volatility": volatility,
-            "Reason": reason,
-            "Next Review": f"cycle {cycle + 1}",
+            "HOLD Reason": reason,
+            "Next Review": f"cycle {next_review_cycle}",
             "Risk Trend": risk_trend,
             "Conf. Trend": confidence_trend,
             "Vol. Trend": volatility_trend,
+            "Monitoring": monitoring_recommendation,
         }
         self._entries.append(entry)
         return entry

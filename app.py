@@ -5,11 +5,13 @@ A governance kernel for intervention, restraint, and accountable waiting.
 Trust OS governs when systems should act, and when they should wait.
 
 v0.2 adds:
-- HOLD duration tracking
-- Time-series simulation with charts
+- HOLD duration tracking (cycle-based with re-evaluation cadence)
+- Time-series simulation with charts (including consensus vs thresholds)
 - Auto simulation mode with drift scenarios
+- Manual step button for single-cycle evaluation
 - Policy profiles (Conservative / Balanced / Aggressive)
-- Silence ledger for non-action auditability
+- Silence ledger for non-action auditability with monitoring recommendations
+- Transition tracking (HOLD → ACT, ACT → HOLD, etc.)
 """
 
 import csv
@@ -36,13 +38,16 @@ from ledger.silence_ledger import SilenceLedger
 from simulation.time_series import TimeSeriesBuffer
 from simulation.trend_detection import compute_trends
 from ui.charts import render_time_series_charts
-from ui.controls import render_policy_profile_display
 from ui.decision_panel import (
     render_decision_badge,
     render_deliberation_state,
-    render_hold_status,
     render_ledger_type,
     render_rationale,
+)
+from ui.status_cards import (
+    render_hold_status_card,
+    render_policy_profile_card,
+    render_transition_indicator,
 )
 
 
@@ -198,6 +203,7 @@ def load_css() -> None:
         .trend-rising { color: #c65a5a; }
         .trend-falling { color: #3ba99c; }
         .trend-stable { color: #888; }
+        .trend-spike { color: #ff6b6b; font-weight: bold; }
         /* Tab styling */
         .stTabs [data-baseweb="tab-list"] {
             gap: 2px;
@@ -274,6 +280,14 @@ for _key, _default in [
 # (Streamlit forbids modifying widget-bound keys after widgets are instantiated)
 if "_auto_sim_pending" in st.session_state:
     pending = st.session_state.pop("_auto_sim_pending")
+    st.session_state.slider_risk = pending["risk"]
+    st.session_state.slider_volatility = pending["volatility"]
+    st.session_state.slider_confidence = pending["confidence"]
+    st.session_state.slider_signal = pending["signal"]
+
+# Apply pending manual step values BEFORE widgets render
+if "_manual_step_pending" in st.session_state:
+    pending = st.session_state.pop("_manual_step_pending")
     st.session_state.slider_risk = pending["risk"]
     st.session_state.slider_volatility = pending["volatility"]
     st.session_state.slider_confidence = pending["confidence"]
@@ -364,12 +378,14 @@ with col_input:
     st.markdown("---")
 
     # Action buttons
-    btn_col1, btn_col2, btn_col3 = st.columns(3)
+    btn_col1, btn_col2, btn_col3, btn_col4 = st.columns(4)
     with btn_col1:
         evaluate_pressed = st.button("\u25c8 Evaluate", use_container_width=True)
     with btn_col2:
-        random_pressed = st.button("\u27f3 Random", use_container_width=True)
+        manual_step_pressed = st.button("\u25b6 Step", use_container_width=True)
     with btn_col3:
+        random_pressed = st.button("\u27f3 Random", use_container_width=True)
+    with btn_col4:
         reset_pressed = st.button("\u2715 Reset", use_container_width=True)
 
     st.markdown("---")
@@ -454,10 +470,13 @@ def record_evaluation(
 ) -> None:
     """Record an evaluation to all ledgers and trackers."""
     profile_name = st.session_state.policy_profile
+    cycle = st.session_state.ts_buffer.cycle_count + 1  # Next cycle
 
-    # Update hold tracker
-    is_hold = result.decision == Decision.HOLD
-    st.session_state.hold_state = st.session_state.hold_tracker.update(is_hold)
+    # Update hold tracker with decision name and cycle
+    decision_name = result.decision.value
+    st.session_state.hold_state = st.session_state.hold_tracker.update(
+        decision_name, cycle
+    )
 
     # Update time-series buffer
     st.session_state.ts_buffer.append(
@@ -469,7 +488,9 @@ def record_evaluation(
     )
 
     # Append to audit ledger
+    transition_text = st.session_state.hold_state.last_transition or ""
     ledger_entry = {
+        "Cycle": cycle,
         "Time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "Signal": sig,
         "Risk": rsk,
@@ -481,19 +502,25 @@ def record_evaluation(
         "Rationale": result.rationale,
         "Ledger Type": result.ledger_type.value,
         "Policy": profile_name,
+        "Transition": transition_text,
     }
     st.session_state.ledger.append(ledger_entry)
 
     # Silence ledger for HOLD decisions
-    if is_hold:
+    if result.decision == Decision.HOLD:
         ts_data = st.session_state.ts_buffer.to_chart_data()
         trends = compute_trends(
             risk_history=list(ts_data["Risk"]),
             confidence_history=[c / 100.0 for c in ts_data["Confidence"]],
             volatility_history=list(ts_data["Volatility"]),
         )
+
+        hold_state = st.session_state.hold_state
+        next_review = hold_state.next_review_cycle if hold_state.next_review_cycle else cycle + 1
+        monitoring_rec = result.deliberation.monitoring_recommendation
+
         st.session_state.silence_ledger.append(
-            cycle=st.session_state.ts_buffer.cycle_count,
+            cycle=cycle,
             risk=rsk,
             confidence=conf,
             volatility=vol,
@@ -501,6 +528,8 @@ def record_evaluation(
             risk_trend=trends["risk_trend"],
             confidence_trend=trends["confidence_trend"],
             volatility_trend=trends["volatility_trend"],
+            next_review_cycle=next_review,
+            monitoring_recommendation=monitoring_rec,
         )
 
     st.session_state.last_result = result
@@ -518,6 +547,51 @@ if evaluate_pressed:
         conf=confidence_score,
         vol=volatility,
     )
+
+# Handle manual step (single cycle advance using current scenario)
+if manual_step_pressed:
+    scenario_name = st.session_state.auto_sim_scenario
+    scenario = SCENARIOS.get(scenario_name, SCENARIOS["Normal Drift"])
+
+    new_risk, new_vol, new_conf, new_sig = generate_next_state(
+        current_risk=st.session_state.slider_risk,
+        current_volatility=st.session_state.slider_volatility,
+        current_confidence=st.session_state.slider_confidence,
+        current_signal=st.session_state.slider_signal,
+        scenario=scenario,
+    )
+
+    # Store pending values for next rerun (applied before widgets render)
+    st.session_state["_manual_step_pending"] = {
+        "risk": new_risk,
+        "volatility": new_vol,
+        "confidence": new_conf,
+        "signal": new_sig,
+    }
+
+    # Evaluate with new values
+    profile = POLICY_PROFILES.get(
+        st.session_state.policy_profile, POLICY_PROFILES["Balanced"]
+    )
+    step_inputs = SignalInputs(
+        signal_strength=new_sig,
+        risk_score=new_risk,
+        confidence_score=new_conf,
+        volatility=new_vol,
+        policy_threshold=st.session_state.slider_policy,
+        escalation_threshold=st.session_state.slider_escalation,
+    )
+    step_result = evaluate(step_inputs, confidence_required=profile.confidence_required)
+
+    record_evaluation(
+        step_result,
+        sig=new_sig,
+        rsk=new_risk,
+        conf=new_conf,
+        vol=new_vol,
+    )
+    st.rerun()
+
 
 # ==================== MIDDLE PANEL: Deliberation State =====================
 with col_delib:
@@ -544,7 +618,7 @@ with col_delib:
     active_profile = POLICY_PROFILES.get(
         st.session_state.policy_profile, POLICY_PROFILES["Balanced"]
     )
-    render_policy_profile_display(active_profile)
+    render_policy_profile_card(active_profile)
 
 # ===================== RIGHT PANEL: Decision Output ========================
 with col_decision:
@@ -554,7 +628,10 @@ with col_decision:
     render_ledger_type(current_result)
 
     # HOLD status card
-    render_hold_status(st.session_state.hold_state)
+    render_hold_status_card(st.session_state.hold_state)
+
+    # Transition indicator
+    render_transition_indicator(st.session_state.hold_state.last_transition)
 
 
 # ---------------------------------------------------------------------------
@@ -563,7 +640,11 @@ with col_decision:
 st.markdown("---")
 st.markdown("### \u25c8 Signal History")
 chart_data = st.session_state.ts_buffer.to_chart_data()
-render_time_series_charts(chart_data)
+render_time_series_charts(
+    chart_data,
+    policy_threshold=policy_threshold,
+    escalation_threshold=escalation_threshold,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -584,6 +665,7 @@ with tab_audit:
             use_container_width=True,
             hide_index=True,
             column_config={
+                "Cycle": st.column_config.NumberColumn("Cycle", width="small"),
                 "Time": st.column_config.TextColumn("Time", width="medium"),
                 "Signal": st.column_config.NumberColumn("Signal", width="small"),
                 "Risk": st.column_config.NumberColumn("Risk", width="small"),
@@ -595,6 +677,7 @@ with tab_audit:
                 "Rationale": st.column_config.TextColumn("Rationale", width="large"),
                 "Ledger Type": st.column_config.TextColumn("Ledger Type", width="small"),
                 "Policy": st.column_config.TextColumn("Policy", width="small"),
+                "Transition": st.column_config.TextColumn("Transition", width="small"),
             },
         )
 
@@ -640,11 +723,12 @@ with tab_silence:
                 "Risk": st.column_config.NumberColumn("Risk", width="small"),
                 "Confidence": st.column_config.TextColumn("Conf.", width="small"),
                 "Volatility": st.column_config.NumberColumn("Vol.", width="small"),
-                "Reason": st.column_config.TextColumn("Reason for HOLD", width="large"),
+                "HOLD Reason": st.column_config.TextColumn("HOLD Reason", width="large"),
                 "Next Review": st.column_config.TextColumn("Next Review", width="small"),
                 "Risk Trend": st.column_config.TextColumn("Risk Trend", width="small"),
                 "Conf. Trend": st.column_config.TextColumn("Conf. Trend", width="small"),
                 "Vol. Trend": st.column_config.TextColumn("Vol. Trend", width="small"),
+                "Monitoring": st.column_config.TextColumn("Monitoring", width="medium"),
             },
         )
 
