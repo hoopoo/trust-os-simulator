@@ -26,51 +26,48 @@ def render_hold_status_card(hold_state: HoldState) -> None:
         status_text = "inactive"
         status_color = "#555"
 
-    transition_html = ""
-    if hold_state.last_transition:
-        transition_html = f"""
-            <div style="display: flex; justify-content: space-between; margin-bottom: 0.3rem;">
-                <span style="color: #999; font-size: 0.85rem;">Latest transition:</span>
-                <span style="color: #d4a44a; font-family: 'Courier New', monospace;
-                             font-weight: bold; font-size: 0.85rem;">{hold_state.last_transition}</span>
-            </div>
-        """
-
-    next_review_html = ""
+    # Build HTML rows — avoid blank lines that break Streamlit markdown parsing
+    rows: list[str] = []
+    rows.append(
+        '<div style="display: flex; justify-content: space-between; margin-bottom: 0.3rem;">'
+        '<span style="color: #999; font-size: 0.85rem;">HOLD cycles:</span>'
+        f'<span style="color: #e5e5e5; font-family: \'Courier New\', monospace;'
+        f' font-weight: bold;">{hold_state.hold_count}</span></div>'
+    )
+    rows.append(
+        '<div style="display: flex; justify-content: space-between; margin-bottom: 0.3rem;">'
+        '<span style="color: #999; font-size: 0.85rem;">Duration:</span>'
+        f'<span style="color: #e5e5e5; font-family: \'Courier New\', monospace;'
+        f' font-weight: bold;">{hold_state.duration_display}</span></div>'
+    )
     if hold_state.next_review_cycle is not None:
-        next_review_html = f"""
-            <div style="display: flex; justify-content: space-between; margin-bottom: 0.3rem;">
-                <span style="color: #999; font-size: 0.85rem;">Next review:</span>
-                <span style="color: #e5e5e5; font-family: 'Courier New', monospace;
-                             font-weight: bold;">{hold_state.next_review_display}</span>
-            </div>
-        """
+        rows.append(
+            '<div style="display: flex; justify-content: space-between; margin-bottom: 0.3rem;">'
+            '<span style="color: #999; font-size: 0.85rem;">Next review:</span>'
+            f'<span style="color: #e5e5e5; font-family: \'Courier New\', monospace;'
+            f' font-weight: bold;">{hold_state.next_review_display}</span></div>'
+        )
+    if hold_state.last_transition:
+        rows.append(
+            '<div style="display: flex; justify-content: space-between; margin-bottom: 0.3rem;">'
+            '<span style="color: #999; font-size: 0.85rem;">Latest transition:</span>'
+            f'<span style="color: #d4a44a; font-family: \'Courier New\', monospace;'
+            f' font-weight: bold; font-size: 0.85rem;">{hold_state.last_transition}</span></div>'
+        )
+    rows.append(
+        '<div style="display: flex; justify-content: space-between;">'
+        '<span style="color: #999; font-size: 0.85rem;">Re-evaluation window:</span>'
+        f'<span style="color: {status_color}; font-family: \'Courier New\', monospace;'
+        f' font-weight: bold;">{status_text}</span></div>'
+    )
 
+    inner_html = "".join(rows)
     st.markdown(
-        f"""
-        <div style="background-color: {bg_color}; border: 1px solid {border_color};
-                    border-radius: 8px; padding: 0.8rem 1rem; margin-top: 1rem;">
-            <div style="color: #777; font-size: 0.75rem; text-transform: uppercase;
-                        letter-spacing: 1px; margin-bottom: 0.5rem;">Hold Status</div>
-            <div style="display: flex; justify-content: space-between; margin-bottom: 0.3rem;">
-                <span style="color: #999; font-size: 0.85rem;">HOLD cycles:</span>
-                <span style="color: #e5e5e5; font-family: 'Courier New', monospace;
-                             font-weight: bold;">{hold_state.hold_count}</span>
-            </div>
-            <div style="display: flex; justify-content: space-between; margin-bottom: 0.3rem;">
-                <span style="color: #999; font-size: 0.85rem;">Duration:</span>
-                <span style="color: #e5e5e5; font-family: 'Courier New', monospace;
-                             font-weight: bold;">{hold_state.duration_display}</span>
-            </div>
-            {next_review_html}
-            {transition_html}
-            <div style="display: flex; justify-content: space-between;">
-                <span style="color: #999; font-size: 0.85rem;">Re-evaluation window:</span>
-                <span style="color: {status_color}; font-family: 'Courier New', monospace;
-                             font-weight: bold;">{status_text}</span>
-            </div>
-        </div>
-        """,
+        f'<div style="background-color: {bg_color}; border: 1px solid {border_color};'
+        f' border-radius: 8px; padding: 0.8rem 1rem; margin-top: 1rem;">'
+        f'<div style="color: #777; font-size: 0.75rem; text-transform: uppercase;'
+        f' letter-spacing: 1px; margin-bottom: 0.5rem;">Hold Status</div>'
+        f'{inner_html}</div>',
         unsafe_allow_html=True,
     )
 
