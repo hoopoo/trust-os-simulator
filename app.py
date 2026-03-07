@@ -270,6 +270,15 @@ for _key, _default in [
     if _key not in st.session_state:
         st.session_state[_key] = _default
 
+# Apply pending auto-sim values BEFORE widgets render
+# (Streamlit forbids modifying widget-bound keys after widgets are instantiated)
+if "_auto_sim_pending" in st.session_state:
+    pending = st.session_state.pop("_auto_sim_pending")
+    st.session_state.slider_risk = pending["risk"]
+    st.session_state.slider_volatility = pending["volatility"]
+    st.session_state.slider_confidence = pending["confidence"]
+    st.session_state.slider_signal = pending["signal"]
+
 
 def _apply_preset(name: str) -> None:
     """Write preset values into session-state slider keys."""
@@ -684,11 +693,13 @@ if st.session_state.auto_sim_enabled:
         scenario=scenario,
     )
 
-    # Apply to session state
-    st.session_state.slider_risk = new_risk
-    st.session_state.slider_volatility = new_vol
-    st.session_state.slider_confidence = new_conf
-    st.session_state.slider_signal = new_sig
+    # Store pending values for next rerun (applied before widgets render)
+    st.session_state["_auto_sim_pending"] = {
+        "risk": new_risk,
+        "volatility": new_vol,
+        "confidence": new_conf,
+        "signal": new_sig,
+    }
 
     # Evaluate with new values
     profile = POLICY_PROFILES.get(
