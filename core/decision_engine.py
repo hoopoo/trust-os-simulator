@@ -9,7 +9,6 @@ HOLD is a first-class governed state, not a fallback.
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Tuple
 
 
 class Decision(Enum):
@@ -109,7 +108,7 @@ def evaluate(inputs: SignalInputs, confidence_required: float = 0.75) -> Decisio
     Core governance evaluation.
 
     Decision priority:
-    1. ESCALATE - if risk exceeds escalation threshold, or extreme conditions
+    1. ESCALATE - if risk exceeds escalation threshold, or high risk with extreme volatility
     2. ACT - if risk exceeds policy threshold with sufficient confidence and stability
     3. HOLD - the governed default state
 
@@ -143,7 +142,6 @@ def evaluate(inputs: SignalInputs, confidence_required: float = 0.75) -> Decisio
     # ESCALATE conditions
     if (
         inputs.risk_score >= inputs.escalation_threshold
-        or inputs.risk_score > 90
         or (inputs.risk_score > 75 and inputs.volatility > 80)
     ):
         decision = Decision.ESCALATE

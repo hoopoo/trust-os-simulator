@@ -1,7 +1,7 @@
 """
 Trust OS Trend Detection
 
-Detects rising, falling, or stable trends in signal values.
+Detects rising, falling, stable, or spike trends in signal values.
 Used by the Silence Ledger to track HOLD context.
 """
 
@@ -19,12 +19,20 @@ def detect_trend(values: List[float], window: int = 5) -> str:
         window: Number of recent values to consider.
 
     Returns:
-        "rising", "falling", or "stable"
+        "rising", "falling", "stable", or "spike"
     """
     if len(values) < 2:
         return "stable"
 
     recent = values[-window:] if len(values) >= window else values
+
+    # Check for spike: sudden large change in latest value
+    if len(recent) >= 3:
+        prev_avg = sum(recent[:-1]) / len(recent[:-1])
+        latest = recent[-1]
+        spike_threshold = 15.0  # Large sudden change
+        if abs(latest - prev_avg) > spike_threshold:
+            return "spike"
 
     # Compare first half average to second half average
     mid = len(recent) // 2

@@ -90,11 +90,6 @@ def _escalate_rationale(inputs: SignalInputs, deliberation: DeliberationState) -
             f"Risk ({inputs.risk_score:.0f}) exceeds escalation threshold ({inputs.escalation_threshold:.0f})."
         )
 
-    if inputs.risk_score > 90:
-        reasons.append(
-            f"Risk ({inputs.risk_score:.0f}) is critically elevated (>90)."
-        )
-
     if inputs.risk_score > 75 and inputs.volatility > 80:
         reasons.append(
             f"High risk ({inputs.risk_score:.0f}) combined with extreme volatility ({inputs.volatility:.0f})."
