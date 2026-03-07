@@ -21,12 +21,21 @@ def generate_rationale(
     decision: Decision,
     inputs: SignalInputs,
     deliberation: DeliberationState,
+    confidence_required: float = 0.75,
 ) -> str:
-    """Generate a short rationale explaining the governance decision."""
+    """Generate a short rationale explaining the governance decision.
+
+    Args:
+        decision: The governance decision made.
+        inputs: Signal inputs for evaluation.
+        deliberation: The deliberation state.
+        confidence_required: Minimum confidence to justify ACT.
+            Passed from policy profiles to ensure rationale accuracy.
+    """
     from core.decision_engine import Decision
 
     if decision == Decision.HOLD:
-        return _hold_rationale(inputs, deliberation)
+        return _hold_rationale(inputs, deliberation, confidence_required)
     elif decision == Decision.ACT:
         return _act_rationale(inputs, deliberation)
     elif decision == Decision.ESCALATE:
@@ -34,7 +43,11 @@ def generate_rationale(
     return "Decision rationale unavailable."
 
 
-def _hold_rationale(inputs: SignalInputs, deliberation: DeliberationState) -> str:
+def _hold_rationale(
+    inputs: SignalInputs,
+    deliberation: DeliberationState,
+    confidence_required: float = 0.75,
+) -> str:
     reasons = []
 
     if inputs.risk_score < inputs.policy_threshold:
@@ -42,9 +55,10 @@ def _hold_rationale(inputs: SignalInputs, deliberation: DeliberationState) -> st
             f"Risk ({inputs.risk_score:.0f}) is below policy threshold ({inputs.policy_threshold:.0f})."
         )
 
-    if inputs.confidence_score < 0.75:
+    if inputs.confidence_score < confidence_required:
         reasons.append(
-            f"Confidence ({inputs.confidence_score:.2f}) is insufficient for justified intervention."
+            f"Confidence ({inputs.confidence_score:.2f}) is insufficient for justified intervention "
+            f"(required: {confidence_required:.2f})."
         )
 
     if inputs.volatility >= 70:

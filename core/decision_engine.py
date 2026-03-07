@@ -147,7 +147,7 @@ def evaluate(inputs: SignalInputs, confidence_required: float = 0.75) -> Decisio
         or (inputs.risk_score > 75 and inputs.volatility > 80)
     ):
         decision = Decision.ESCALATE
-        rationale = generate_rationale(decision, inputs, deliberation)
+        rationale = generate_rationale(decision, inputs, deliberation, confidence_required)
         return DecisionResult(
             decision=decision,
             rationale=rationale,
@@ -162,7 +162,7 @@ def evaluate(inputs: SignalInputs, confidence_required: float = 0.75) -> Decisio
         and inputs.volatility < 70
     ):
         decision = Decision.ACT
-        rationale = generate_rationale(decision, inputs, deliberation)
+        rationale = generate_rationale(decision, inputs, deliberation, confidence_required)
         return DecisionResult(
             decision=decision,
             rationale=rationale,
@@ -172,7 +172,7 @@ def evaluate(inputs: SignalInputs, confidence_required: float = 0.75) -> Decisio
 
     # HOLD - the governed default
     decision = Decision.HOLD
-    rationale = generate_rationale(decision, inputs, deliberation)
+    rationale = generate_rationale(decision, inputs, deliberation, confidence_required)
     return DecisionResult(
         decision=decision,
         rationale=rationale,
