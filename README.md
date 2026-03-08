@@ -1,6 +1,29 @@
-# Trust OS Simulator v0.2
+# Trust OS
 
 > **Trust OS governs when systems should act, and when they should wait.**
+
+## Repository Structure
+
+```
+trust-os/
+├── README.md              # This file
+├── specification.md       # Trust OS Specification v0.1
+├── simulator/             # Interactive governance simulator (Streamlit app)
+│   ├── app.py
+│   ├── core/
+│   ├── simulation/
+│   ├── ledger/
+│   └── ui/
+├── diagrams/              # Architectural diagrams
+└── examples/              # Example configurations and walkthroughs
+```
+
+- **[Specification](specification.md)** - Trust OS Specification v0.1: A Governance Protocol for Automated Decision Systems
+- **[Live Simulator](https://trust-os-simulator.streamlit.app/)** - Interactive demo deployed on Streamlit Community Cloud
+- **[Diagrams](diagrams/)** - Architectural diagrams (Silence Architecture, Canonical Architecture, Intervention Loop, System Overview)
+- **[Examples](examples/)** - Example configurations and domain-specific walkthroughs
+
+---
 
 ## What is Trust OS?
 
@@ -176,28 +199,31 @@ The simulator will open in your browser at `http://localhost:8501`.
 ## Project Structure
 
 ```
-trust-os-simulator/
-├── app.py                         # Streamlit application (v0.2)
+trust-os/
+├── README.md                          # This file
+├── specification.md                   # Trust OS Specification v0.1
+├── diagrams/                          # Architectural diagrams
+├── examples/                          # Example configurations and walkthroughs
+├── app.py                             # Streamlit simulator application (v0.2)
 ├── core/
-│   ├── decision_engine.py         # Core governance kernel logic
-│   ├── rationale.py               # Rationale generation
-│   ├── presets.py                 # Preset signal configurations
-│   ├── hold_tracker.py            # HOLD duration and transition tracking
-│   ├── policy_profiles.py         # Governance policy profiles
-│   └── scenario_generator.py      # Auto-simulation drift scenarios
+│   ├── decision_engine.py             # Core governance kernel logic
+│   ├── rationale.py                   # Rationale generation
+│   ├── presets.py                     # Preset signal configurations
+│   ├── hold_tracker.py                # HOLD duration and transition tracking
+│   ├── policy_profiles.py             # Governance policy profiles
+│   └── scenario_generator.py          # Auto-simulation drift scenarios
 ├── simulation/
-│   ├── time_series.py             # Rolling time-series buffer (50 cycles)
-│   └── trend_detection.py         # Signal trend and spike detection
+│   ├── time_series.py                 # Rolling time-series buffer (50 cycles)
+│   └── trend_detection.py             # Signal trend and spike detection
 ├── ledger/
-│   └── silence_ledger.py          # HOLD-only silence ledger
+│   └── silence_ledger.py              # HOLD-only silence ledger
 ├── ui/
-│   ├── decision_panel.py          # Decision badge, rationale, deliberation UI
-│   ├── charts.py                  # Time-series and consensus chart rendering
-│   └── status_cards.py            # HOLD status, policy profile, transition cards
+│   ├── decision_panel.py              # Decision badge, rationale, deliberation UI
+│   ├── charts.py                      # Time-series and consensus chart rendering
+│   └── status_cards.py                # HOLD status, policy profile, transition cards
 ├── assets/
-│   └── styles.css                 # Theme reference
-├── requirements.txt
-└── README.md
+│   └── styles.css                     # Theme reference
+└── requirements.txt
 ```
 
 ---
