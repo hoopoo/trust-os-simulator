@@ -1,0 +1,9 @@
+# Trust OS Simulator environment configuration
+setup:
+  - pip install streamlit pandas altair
+
+maintenance:
+  - pip install --upgrade streamlit pandas altair
+
+start:
+  - streamlit run app.py --server.port 8501 --server.headless true
